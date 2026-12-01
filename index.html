@@ -63,7 +63,7 @@ header{position:fixed;top:12px;left:0;right:0;z-index:130;padding:0 12px}
 .pill{max-width:1152px;margin:0 auto;background:var(--header-bg);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:999px;box-shadow:0 6px 22px rgba(11,34,57,.07);transition:box-shadow .25s ease;position:relative}
 .pill.scrolled{box-shadow:0 16px 38px rgba(11,34,57,.18)}
 .header-in{display:flex;align-items:center;gap:16px;height:62px;padding:0 10px 0 20px}
-.logo{display:flex;align-items:center;gap:10px;text-decoration:none;font-weight:800;font-size:19px;letter-spacing:-.01em}
+.logo{display:flex;align-items:center;gap:10px;text-decoration:none;font-weight:800;font-size:19px;letter-spacing:-.01em;white-space:nowrap;flex:none}
 .logo .mark{width:38px;height:38px;object-fit:contain;flex:none}
 nav.main{display:flex;gap:24px;margin-left:8px}
 nav.main a{text-decoration:none;font-weight:600;font-size:14.5px;padding:10px 2px;color:var(--grey);transition:color .18s}
@@ -96,7 +96,8 @@ nav.main a:hover{color:var(--ink)}
 .burger svg{width:20px;height:20px}
 @media(max-width:1020px){nav.main{display:none}.burger{display:grid}}
 @media(max-width:900px){.header-cta{display:none}}
-@media(max-width:560px){.header-in{gap:9px;padding-left:14px}.logo{font-size:16.5px}.logo .mark{width:32px;height:32px}.lang-toggle button{padding:8px 10px;font-size:12px}}
+@media(max-width:560px){header{padding:0 8px}.header-in{gap:8px;padding:0 8px 0 12px;height:58px}.logo{font-size:15px;gap:8px}.logo .mark{width:30px;height:30px}.header-right{gap:8px}.lang-toggle button{padding:8px 8px;font-size:11.5px;min-height:38px}.appear-btn,.burger{width:40px;height:40px}}
+@media(max-width:360px){.logo{font-size:14px}.logo .mark{width:27px;height:27px}.lang-toggle button{padding:8px 6px}}
 
 /* ---------- Mobile menu sheet (drops under the pill) ---------- */
 .sheet{position:fixed;top:86px;left:12px;right:12px;z-index:125;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:12px;display:none;box-shadow:0 24px 50px rgba(11,34,57,.22)}
@@ -188,6 +189,7 @@ nav.main a:hover{color:var(--ink)}
 .shot{position:absolute;inset:0;opacity:0}
 .shot.on{opacity:1}
 .shot img{width:100%;height:100%;object-fit:cover;object-position:top center;will-change:transform}
+#imgTrial{transform-origin:50% 66%}#imgLesson{transform-origin:50% 62%}#imgProgress{transform-origin:50% 31%}
 .crop-card{display:none}
 .chapter{max-width:460px;width:100%;margin-top:30px;z-index:4}
 .chapter .ghost{font-size:52px;font-weight:800;line-height:1;color:transparent;-webkit-text-stroke:1.5px rgba(126,186,238,.55);display:block;margin-bottom:8px}
@@ -832,8 +834,6 @@ footer a:hover{color:#fff;text-decoration:underline}
   </div>
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/ScrollTrigger.min.js"></script>
 <script>
 (function(){
 "use strict";
@@ -1023,8 +1023,84 @@ function setChapter(idx){
   shots.forEach(function(s,i){s.classList.toggle("on",i===want)});
   if(railCur)railCur.textContent="0"+(idx+1);
 }
-var useGsap=!!(window.gsap&&window.ScrollTrigger&&!reduce);
 var imgTrial=document.getElementById("imgTrial"),imgLesson=document.getElementById("imgLesson"),imgProgress=document.getElementById("imgProgress");
+/* ---- The chapter-by-chapter motion, driven by the page's own scroll handler ----
+   One pinned stage; scrolling scrubs the real app screens through four phases.
+   Self-contained on purpose: no animation library to load, so the motion is
+   identical in every host (preview, GitHub Pages, anywhere).
+   Phase 1 (trial): phone turns front three-quarter; the trial screen zooms to its lesson list.
+   Phase 2 (live/lesson): phone swings to side profile; real screenshot crops explode outward; screens crossfade.
+   Phase 3 (AI): camera pushes in until the "Marked by AI 8/10" region of the real lesson screen fills the phone.
+   Phase 4 (progress): crossfade to Your journey, zoom to the real 33% ring, crops reassemble, phone pulls back. */
+function clamp01(v){return Math.min(1,Math.max(0,v))}
+function seg(t,a,b){return clamp01((t-a)/(b-a))}
+function lerp(a,b,k){return a+(b-a)*k}
+function mixKey(keys,t){
+  if(t<=keys[0][0])return keys[0][1];
+  for(var i=1;i<keys.length;i++){
+    if(t<=keys[i][0]){var p=keys[i-1],n=keys[i];return lerp(p[1],n[1],(t-p[0])/(n[0]-p[0]))}
+  }
+  return keys[keys.length-1][1];
+}
+var PHONE_RY=[[0,-18],[1,12],[2,66],[3,5],[4,-11]];
+var PHONE_RZ=[[0,-2],[1,1.5],[2,4],[3,0],[4,-1]];
+var PHONE_X=[[0,-28],[1,18],[2,48],[3,0],[4,0]];
+var PHONE_S=[[0,.93],[1,1.02],[2,1.1],[3,1.42],[4,1]];
+var giantWord=storyStage?storyStage.querySelector(".giant-word"):null;
+var specEls=storyStage?storyStage.querySelectorAll(".spec"):[];
+var scrubOn=false,storyTarget=0,storyShown=-1,storyRaf=null;
+function applyStory(sp){
+  var t=sp*4;
+  setChapter(Math.min(3,Math.round(sp*(chapters.length-1))));
+  if(storyPhone){
+    storyPhone.style.transform="translate3d("+mixKey(PHONE_X,t).toFixed(1)+"px,0,0) rotateY("+mixKey(PHONE_RY,t).toFixed(2)+"deg) rotateZ("+mixKey(PHONE_RZ,t).toFixed(2)+"deg) scale("+mixKey(PHONE_S,t).toFixed(3)+")";
+  }
+  var f1=seg(t,1.82,2),f2=seg(t,2.86,3.04);
+  if(shots[0])shots[0].style.opacity=(1-f1).toFixed(3);
+  if(shots[1])shots[1].style.opacity=(f1*(1-f2)).toFixed(3);
+  if(shots[2])shots[2].style.opacity=f2.toFixed(3);
+  if(imgTrial)imgTrial.style.transform="scale("+lerp(1.06,1.5,seg(t,0,1)).toFixed(3)+")";
+  if(imgLesson)imgLesson.style.transform="scale("+lerp(1.02,1.9,seg(t,2,3)).toFixed(3)+")";
+  if(imgProgress){
+    var ps=t<3.55?lerp(1.02,1.75,seg(t,3,3.55)):lerp(1.75,1.06,seg(t,3.55,4));
+    imgProgress.style.transform="scale("+ps.toFixed(3)+")";
+  }
+  cropCards.forEach(function(fc){
+    var dx=parseFloat(fc.getAttribute("data-dx"))||0;
+    var dy=parseFloat(fc.getAttribute("data-dy"))||0;
+    var out=seg(t,1,2),back=seg(t,3,4);
+    var posF=out*(1-0.85*back);
+    fc.style.opacity=lerp(lerp(0.2,1,out),0.4,back).toFixed(2);
+    fc.style.transform="translate("+(dx*posF).toFixed(1)+"px,"+(dy*posF).toFixed(1)+"px) scale("+lerp(lerp(0.88,1,out),0.95,back).toFixed(3)+")";
+  });
+  if(giantWord)giantWord.style.transform="translate(-50%,-50%) translateX("+lerp(-80,80,sp).toFixed(1)+"px)";
+  specEls.forEach(function(el,i){
+    var k=seg(t,2.8+i*0.16,3.4+i*0.16);
+    el.style.opacity=k.toFixed(2);
+    el.style.transform="translateY("+((1-k)*26).toFixed(1)+"px)";
+  });
+}
+function storyTick(){
+  var diff=storyTarget-storyShown;
+  if(Math.abs(diff)<0.0006){storyShown=storyTarget;applyStory(storyShown);storyRaf=null;return}
+  storyShown+=diff*0.16;
+  applyStory(storyShown);
+  storyRaf=requestAnimationFrame(storyTick);
+}
+function kickStory(){
+  if(storyShown<0)storyShown=storyTarget;
+  if(storyRaf===null)storyRaf=requestAnimationFrame(storyTick);
+}
+function clearScrub(){
+  if(storyRaf!==null){cancelAnimationFrame(storyRaf);storyRaf=null}
+  scrubOn=false;storyShown=-1;
+  if(storyPhone)storyPhone.style.transform="";
+  shots.forEach(function(s){s.style.opacity=""});
+  [imgTrial,imgLesson,imgProgress].forEach(function(im){if(im)im.style.transform=""});
+  cropCards.forEach(function(fc){fc.style.transform="";fc.style.opacity=""});
+  if(giantWord)giantWord.style.transform="";
+  specEls.forEach(function(el){el.style.opacity="";el.style.transform=""});
+}
 function scrollUpdate(){
   var doc=document.documentElement;
   var max=doc.scrollHeight-window.innerHeight;
@@ -1034,30 +1110,17 @@ function scrollUpdate(){
   var wide=window.innerWidth>900;
   var rect=storyPin.getBoundingClientRect();
   var total=storyPin.offsetHeight-window.innerHeight;
-  var sp=total>0?Math.min(1,Math.max(0,-rect.top/total)):0;
+  var sp=total>0?clamp01(-rect.top/total):0;
   var railP=sp;
   if(!wide){
     var sr=storySec.getBoundingClientRect();
-    railP=Math.min(1,Math.max(0,-sr.top/Math.max(1,sr.height-window.innerHeight)));
+    railP=clamp01(-sr.top/Math.max(1,sr.height-window.innerHeight));
   }
   if(railFill)railFill.style.transform=(wide?"scaleY(":"scaleX(")+railP.toFixed(4)+")";
   if(wide&&!reduce){
-    var cf=sp*(chapters.length-1);
-    setChapter(Math.min(3,Math.round(cf)));
-    if(!useGsap){
-      var rot=Math.sin(sp*Math.PI*2)*3.5;
-      var scale=1+0.13*Math.sin(Math.min(1,sp*1.12)*Math.PI);
-      if(storyPhone)storyPhone.style.transform="rotate("+rot.toFixed(2)+"deg) scale("+scale.toFixed(3)+")";
-      var ex=Math.max(0,1-Math.abs(cf-2));
-      cropCards.forEach(function(fc){
-        var dx=parseFloat(fc.getAttribute("data-dx"))||0;
-        var dy=parseFloat(fc.getAttribute("data-dy"))||0;
-        fc.style.transform="translate("+(dx*ex).toFixed(1)+"px,"+(dy*ex).toFixed(1)+"px)";
-        fc.style.opacity=(0.35+0.65*ex).toFixed(2);
-      });
-    }
-  }else if(storyPhone&&!useGsap){
-    storyPhone.style.transform="";
+    scrubOn=true;storyTarget=sp;kickStory();
+  }else if(scrubOn){
+    clearScrub();
   }
 }
 var ticking=false;
@@ -1097,43 +1160,6 @@ if(appearBtn&&appearMenu){
 }
 if(colorMq.addEventListener)colorMq.addEventListener("change",function(){if(currentAppearance()==="auto")applyAppearance()});
 applyAppearance();
-
-/* ---- The real motion: one pinned stage, scroll scrubs the real screens ----
-   Phase 1 (trial): phone turns front three-quarter; the trial screen pans down to its lesson list.
-   Phase 2 (live/lesson): phone swings to side profile; real screenshot crops explode outward.
-   Phase 3 (AI): camera pushes in until the "Marked by AI 8/10" region of the real lesson screen fills the phone.
-   Phase 4 (progress): crossfade to Your journey, zoom to the real 33% ring, crops reassemble, phone pulls back. */
-if(useGsap&&storyPin&&storyPhone){
-  gsap.registerPlugin(ScrollTrigger);
-  var shotTrial=shots[0],shotLesson=shots[1],shotProgress=shots[2];
-  gsap.set([shotLesson,shotProgress],{opacity:0});
-  gsap.set(shotTrial,{opacity:1});
-  gsap.set(imgTrial,{scale:1.06,transformOrigin:"50% 66%"});
-  gsap.set(imgLesson,{scale:1.02,transformOrigin:"50% 62%"});
-  gsap.set(imgProgress,{scale:1.02,transformOrigin:"50% 31%"});
-  var tl=gsap.timeline({defaults:{ease:"none"},scrollTrigger:{trigger:storyPin,start:"top top",end:"bottom bottom",scrub:1.1}});
-  tl.fromTo(storyPhone,{rotationY:-18,rotationZ:-2,x:-28,scale:.93},{rotationY:12,rotationZ:1.5,x:18,scale:1.02,duration:1},0);
-  tl.to(imgTrial,{scale:1.5,duration:1},0);
-  tl.to(storyPhone,{rotationY:66,rotationZ:4,x:48,scale:1.1,duration:1},1);
-  tl.to(shotTrial,{opacity:0,duration:.18},1.82);
-  tl.to(shotLesson,{opacity:1,duration:.18},1.82);
-  cropCards.forEach(function(fc){
-    var dx=parseFloat(fc.getAttribute("data-dx"))||0, dy=parseFloat(fc.getAttribute("data-dy"))||0;
-    tl.fromTo(fc,{x:0,y:0,opacity:.2,scale:.88},{x:dx,y:dy,opacity:1,scale:1,duration:1},1);
-    tl.to(fc,{x:dx*.15,y:dy*.15,opacity:.4,scale:.95,duration:1},3);
-  });
-  tl.to(storyPhone,{rotationY:5,rotationZ:0,x:0,scale:1.42,duration:1},2);
-  tl.to(imgLesson,{scale:1.9,duration:1},2);
-  tl.to(shotLesson,{opacity:0,duration:.18},2.86);
-  tl.to(shotProgress,{opacity:1,duration:.18},2.86);
-  tl.to(storyPhone,{rotationY:-11,rotationZ:-1,x:0,scale:1,duration:1},3);
-  tl.to(imgProgress,{scale:1.75,duration:.55},3);
-  tl.to(imgProgress,{scale:1.06,duration:.45},3.55);
-  var giant=storyStage?storyStage.querySelector(".giant-word"):null;
-  if(giant)tl.fromTo(giant,{xPercent:-50,yPercent:-50,x:-80},{xPercent:-50,yPercent:-50,x:80,duration:4},0);
-  tl.set(".spec",{y:26,opacity:0},0);
-  tl.to(".spec",{y:0,opacity:1,stagger:.16,duration:.6},2.8);
-}
 
 })();
 </script>
